@@ -3,12 +3,14 @@
 
 import argparse
 from datetime import datetime, timezone
+import ipaddress
 import json
 from pathlib import Path
 import re
 import shlex
 import subprocess
 import sys
+import time
 
 ROOT = Path(__file__).resolve().parents[1]
 CONFIG = ROOT / "deployment/docker-desktop"
@@ -156,12 +158,89 @@ def cluster_nodes():
     return nodes
 
 
+def kind_node_flags(flags, network):
+    """Keep Desktop's dual-stack node addresses consistent with kubelet."""
+    ipv4, ipv6 = network.get("IPAddress"), network.get("GlobalIPv6Address")
+    if not ipv4 or not ipv6:
+        return flags
+    if ipaddress.ip_address(ipv4).version != 4 or ipaddress.ip_address(ipv6).version != 6:
+        raise RuntimeError("Unexpected Docker Desktop kind node addresses.")
+    match = re.search(r"--node-ip=([^\s\"]+)", flags)
+    if not match or match.group(1) not in (ipv4, ipv4 + "," + ipv6):
+        raise RuntimeError("Unrecognized kind kubelet --node-ip configuration; refusing to modify it.")
+    return flags[:match.start(1)] + ipv4 + "," + ipv6 + flags[match.end(1):]
+
+
+def start_cluster():
+    name = "desktop-control-plane"
+    node = json.loads(output(DOCKER + ["inspect", name]))[0]
+    if node["Config"].get("Labels", {}).get("io.x-k8s.kind.cluster") != "desktop":
+        raise RuntimeError("Expected Docker Desktop's single-node kind cluster.")
+    run(DOCKER + ["start", name])
+    deadline = time.monotonic() + 120
+    while True:
+        try:
+            if output(DOCKER + ["exec", name, "systemctl", "is-active", "kubelet"]).strip() == "active":
+                break
+        except subprocess.CalledProcessError:
+            pass
+        if time.monotonic() >= deadline:
+            raise RuntimeError("The kind node's kubelet did not start within 120 seconds.")
+        time.sleep(3)
+    node = json.loads(output(DOCKER + ["inspect", name]))[0]
+    network = node["NetworkSettings"]["Networks"].get("kind", {})
+    path = "/var/lib/kubelet/kubeadm-flags.env"
+    flags = output(DOCKER + ["exec", name, "cat", path])
+    updated = kind_node_flags(flags, network)
+    if updated != flags:
+        print("Aligning kind kubelet's IPv4/IPv6 addresses to prevent kube-proxy restart loops.", flush=True)
+        run(DOCKER + ["exec", "-i", name, "sh", "-c", """set -eu
+if [ ! -e /var/lib/kubelet/kubeadm-flags.env.train-ticket-backup ]; then
+    cp /var/lib/kubelet/kubeadm-flags.env /var/lib/kubelet/kubeadm-flags.env.train-ticket-backup
+fi
+cat > /var/lib/kubelet/kubeadm-flags.env
+systemctl restart kubelet
+"""], input=updated, text=True)
+    expected = {value for value in (network.get("IPAddress"), network.get("GlobalIPv6Address")) if value}
+    deadline = time.monotonic() + 180
+    while True:
+        try:
+            nodes = cluster_nodes()
+            addresses = {address["address"] for item in nodes if item["metadata"]["name"] == name
+                         for address in item["status"].get("addresses", [])}
+            if any(item["metadata"]["name"] == name for item in nodes) and expected <= addresses:
+                break
+        except (RuntimeError, subprocess.CalledProcessError):
+            pass
+        if time.monotonic() >= deadline:
+            raise RuntimeError("Docker Desktop Kubernetes did not become ready within 180 seconds.")
+        time.sleep(3)
+    if updated != flags:
+        run(KUBE + ["-n", "kube-system", "rollout", "restart", "daemonset/kube-proxy"])
+    for workload in ("daemonset/kube-proxy", "deployment/coredns"):
+        run(KUBE + ["-n", "kube-system", "rollout", "status", workload, "--timeout=180s"])
+    print("Docker Desktop Kubernetes is running. Run: make desktop-up")
+
+
+def check_networking():
+    for workload, desired_key, ready_key in (
+            ("daemonset/kube-proxy", "desiredNumberScheduled", "numberReady"),
+            ("deployment/coredns", None, "availableReplicas")):
+        item = json.loads(output(KUBE + ["-n", "kube-system", "get", workload, "-o", "json"]))
+        desired = item.get("status", {}).get(desired_key, 0) if desired_key else item["spec"].get("replicas", 1)
+        ready = item.get("status", {}).get(ready_key, 0)
+        if desired < 1 or ready < desired:
+            raise RuntimeError("Kubernetes networking is not ready ({}). For single-node kind, run "
+                               "make desktop-cluster-start; see deployment/docker-desktop/README.md.".format(workload))
+
+
 def check():
     info = json.loads(output(DOCKER + ["info", "--format", "{{json .}}"] ))
     if "Docker Desktop" not in info["OperatingSystem"]:
         raise RuntimeError("The desktop-linux Docker context must point to Docker Desktop.")
     nodes = cluster_nodes()
-    if info["MemTotal"] < 16 * 1024 ** 3:
+    # The engine reports slightly less guest RAM than Desktop's configured limit.
+    if info["MemTotal"] < 15 * 1024 ** 3:
         raise RuntimeError("Allocate at least 16 GiB (24 GiB recommended) in Docker Desktop Resources.")
     classes = json.loads(output(KUBE + ["get", "storageclass", "-o", "json"]))["items"]
     if not any(sc["metadata"].get("annotations", {}).get(
@@ -170,6 +249,7 @@ def check():
     docker_arch = {"aarch64": "arm64", "x86_64": "amd64"}.get(info["Architecture"], info["Architecture"])
     if any(node["status"]["nodeInfo"]["architecture"] != docker_arch for node in nodes):
         raise RuntimeError("Docker Desktop's engine and Kubernetes nodes must use the same architecture.")
+    check_networking()
     print("Docker Desktop and Kubernetes are ready ({} nodes).".format(len(nodes)))
     return nodes
 
@@ -217,6 +297,26 @@ def apply(objects):
     run(KUBE + ["apply", "-f", "-"], input=manifest(objects), text=True)
 
 
+def verify_api(timeout=180):
+    deadline = time.monotonic() + timeout
+    command = KUBE + ["-n", NAMESPACE, "exec", "deployment/ts-ui-dashboard", "--",
+                      "wget", "-T", "5", "-q", "-O", "-",
+                      "http://127.0.0.1:8080/api/v1/stationservice/stations"]
+    while True:
+        try:
+            result = json.loads(output(command))
+            if (isinstance(result, dict) and result.get("status") == 1
+                    and isinstance(result.get("data"), list) and result["data"]):
+                print("UI → gateway → station service → MySQL check passed.")
+                return
+        except (subprocess.CalledProcessError, ValueError):
+            pass
+        if time.monotonic() >= deadline:
+            raise RuntimeError("The UI cannot reach the seeded station API. Check Kubernetes networking "
+                               "and service logs; see deployment/docker-desktop/README.md.")
+        time.sleep(3)
+
+
 def deploy(tag):
     nodes = check()
     load_images(nodes, tag)
@@ -231,18 +331,21 @@ def deploy(tag):
             app["spec"]["template"]["metadata"]["annotations"] = {"train-ticket.local/deployed-at": stamp}
     apply(apps)
     run(KUBE + ["-n", NAMESPACE, "rollout", "status", "deployment", "--timeout=600s"])
+    verify_api()
     print("Ready. Run: make desktop-open")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("check", "render", "build", "deploy", "up", "status", "open", "stop"))
+    parser.add_argument("command", choices=("cluster-start", "check", "render", "build", "deploy", "up", "status", "open", "stop"))
     parser.add_argument("--tag", default="local")
     parser.add_argument("--skip-package", action="store_true", help="Use Java JARs already in target/.")
     args = parser.parse_args()
     if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}", args.tag):
         parser.error("Invalid container image tag")
-    if args.command == "render":
+    if args.command == "cluster-start":
+        start_cluster()
+    elif args.command == "render":
         print(manifest(infrastructure() + applications(args.tag)))
     elif args.command == "check":
         check()

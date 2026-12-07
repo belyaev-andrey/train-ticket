@@ -40,8 +40,7 @@ published images on an existing Kubernetes cluster.
 ```bash
 git clone https://github.com/belyaev-andrey/train-ticket.git
 cd train-ticket
-kubectl --context docker-desktop get nodes
-# Wait until the node is Ready before continuing.
+make desktop-cluster-start
 make desktop-check
 make desktop-up
 make desktop-open
@@ -51,24 +50,25 @@ Open **http://localhost:8080** and keep `make desktop-open` running in the termi
 The first build needs internet access to download base images and dependencies,
 and can take a while, especially when compiling the avatar service. All 46
 application images are built from this checkout; infrastructure uses published
-images. `desktop-up` waits for the deployments to become ready.
+images. `desktop-up` waits for the deployments and verifies a database-backed
+API request through the UI proxy before reporting success.
 
 #### Start again later
 
-Start Docker Desktop and ensure Kubernetes is running. If you stopped the
-single-node kind cluster with the command below, start its existing container:
+Start Docker Desktop, then run from the repository root:
 
 ```bash
-docker --context desktop-linux start desktop-control-plane
-kubectl --context docker-desktop get nodes
-# Wait until the node is Ready.
+make desktop-cluster-start
 make desktop-deploy
 make desktop-open
 ```
 
-If Kubernetes is already running, skip `docker start`. `desktop-deploy` reuses
-your local images and saved database. After changing application source or
-pulling updates, use `make desktop-up` instead to rebuild and deploy.
+`desktop-cluster-start` starts the existing single-node kind cluster, handles a
+Docker Desktop IPv4/IPv6 address mismatch that can break service routing, and
+waits for Kubernetes networking. It is also safe to run when the cluster is
+already running. `desktop-deploy` reuses your local images and saved database.
+After changing application source or pulling updates, use `make desktop-up`
+instead to rebuild and deploy.
 
 #### Stop
 
@@ -83,7 +83,7 @@ docker --context desktop-linux stop --timeout 60 desktop-control-plane
 
 Stopping preserves the MySQL volume and local images. **Resetting/deleting the
 Kubernetes cluster or deleting its volumes removes the saved database.** The
-container start/stop commands above apply to the single-node kind setup only.
+cluster start command and container stop command apply to single-node kind only.
 See the [local deployment guide](deployment/docker-desktop/README.md) for all
 commands, other provisioning modes, and troubleshooting.
 

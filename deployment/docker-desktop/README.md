@@ -26,7 +26,9 @@ The complete deployment was tested on macOS with Apple Silicon using Docker
 Desktop's single-node kind cluster. The Dockerfiles select native images on
 Intel machines too. The script also supports the kubeadm provisioner with its
 `docker-desktop` node and shared image store, but that mode was not validated in
-this setup. The node-container start/stop commands below are specific to kind.
+this setup. With kubeadm, start Kubernetes through Docker Desktop and omit
+`desktop-cluster-start`. The cluster start/stop commands below are specific to
+single-node kind.
 
 ## Build and start
 
@@ -35,8 +37,7 @@ For the first run, clone this fork and run from its root:
 ```bash
 git clone https://github.com/belyaev-andrey/train-ticket.git
 cd train-ticket
-kubectl --context docker-desktop get nodes
-# Wait until the node is Ready before continuing.
+make desktop-cluster-start
 make desktop-check
 make desktop-up
 make desktop-open
@@ -66,19 +67,10 @@ visible error instead of silently running a published image.
 
 ## Start again later
 
-Start the Docker Desktop application. If its Kubernetes cluster is already
-running, go straight to the readiness check below. If you stopped the existing
-single-node kind container, start it without recreating the cluster:
+Start the Docker Desktop application, then run from the repository root:
 
 ```bash
-docker --context desktop-linux start desktop-control-plane
-```
-
-From the repository root:
-
-```bash
-kubectl --context docker-desktop get nodes
-# Repeat until the node is Ready, then:
+make desktop-cluster-start
 make desktop-deploy
 make desktop-open
 ```
@@ -116,6 +108,7 @@ volumes if you want to keep your database.**
 ## Rebuild and manage
 
 ```bash
+make desktop-cluster-start  # Start existing single-node kind and wait for networking
 make desktop-build          # Package Java and build all images
 make desktop-deploy         # Import images, start infrastructure, deploy applications
 make desktop-status
@@ -139,13 +132,27 @@ make desktop-deploy DesktopTag=my-change
 
 Deploy waits for MySQL, Nacos, and RabbitMQ before starting applications. It also
 restarts application deployments when reusing a tag so that rebuilt images take
-effect. To review the generated Kubernetes manifest without contacting a cluster:
+effect. After rollouts, it requests the seeded station list through the UI proxy,
+gateway, station service, and MySQL. A failed or empty response prevents it from
+reporting success; it retries for up to three minutes while data initializes.
+To review the generated Kubernetes manifest without contacting a cluster:
 
 ```bash
 make desktop-render > /tmp/train-ticket-local.json
 ```
 
 ## Data and diagnostics
+
+`desktop-cluster-start` uses the existing `desktop-control-plane` container; it
+does not create or reset a cluster. On Docker Desktop versions that report both
+IPv4 and IPv6 node addresses while kind configures kubelet with only IPv4, the
+node addresses can alternate and crash `kube-proxy`, breaking service routing.
+The command aligns kubelet's `--node-ip` with that container's addresses, keeps
+the original flags in `/var/lib/kubelet/kubeadm-flags.env.train-ticket-backup`
+inside the node, and restarts kubelet and the proxy only when a correction is
+needed. It refuses to modify an unrecognized node or kubelet configuration and
+waits for the node, service proxy, and DNS. `desktop-check` also checks proxy and
+DNS availability before a build.
 
 One MySQL 8 instance stores a separate schema for each database-backed service.
 The schemas are created during the first initialization of the 5 GiB volume.
@@ -187,3 +194,20 @@ are missing or source changed.
 
 This path configures infrastructure and builds the existing application. External
 email delivery still depends on the application's SMTP configuration.
+
+## Verification
+
+The fresh-checkout startup was verified on macOS with Apple Silicon, 24 GiB
+allocated to Docker Desktop, Docker Engine 29.10.1, and kind Kubernetes 1.37.0.
+All 43 Maven projects and 46 application images built successfully. Additional
+builds used an empty Maven cache and uncached dependency layers for avatar, news,
+ticket-office, and voucher. A separate empty MySQL volume initialized without
+manual SQL: all 49 deployments became ready, and the station and configuration
+APIs returned seeded data through the UI proxy. Cluster restart and automatic
+node-address correction were also exercised.
+
+Run the offline deployment checks without starting Docker or Kubernetes:
+
+```bash
+python3 -m unittest discover -s deployment/docker-desktop -v
+```

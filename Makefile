@@ -54,7 +54,10 @@ clean-image:
 	@hack/clean-image.sh $(Repo)
 
 # Native local images and an isolated Docker Desktop Kubernetes deployment.
-.PHONY: desktop-check desktop-render desktop-build desktop-deploy desktop-up desktop-status desktop-open desktop-stop
+.PHONY: desktop-cluster-start desktop-check desktop-render desktop-build desktop-deploy desktop-up desktop-status desktop-open desktop-stop
+desktop-cluster-start:
+	@python3 hack/desktop-k8s.py cluster-start
+
 desktop-check:
 	@python3 hack/desktop-k8s.py check
 
