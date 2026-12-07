@@ -16,7 +16,76 @@ You can get more details at [Wiki Pages](https://github.com/FudanSELab/train-tic
 ![architecture](./image/2.png)
 
 ## Quick Start
-We provide k8s deployment to quickly deploy our application:  [Using Kubernetes](#Using-Kubernetes).
+Use Docker Desktop Kubernetes to build and run the complete application locally.
+The [Helm deployment](#using-kubernetes) below is a separate path that uses
+published images on an existing Kubernetes cluster.
+
+### Docker Desktop Kubernetes with locally built images
+
+#### First-time setup
+
+1. Install [Docker Desktop](https://docs.docker.com/desktop/),
+   [kubectl](https://kubernetes.io/docs/tasks/tools/), Git, Make, and Python 3.8 or
+   newer. On macOS, Make is included in the Xcode Command Line Tools. Java,
+   Maven, Helm, and minikube are not required on the host.
+2. Start Docker Desktop. In **Settings → Resources**, allocate **24 GiB of memory**
+   if available (16 GiB minimum). Leave enough memory for the host OS and enough
+   disk space for images and build caches.
+3. In **Settings → Kubernetes**, enable Kubernetes and choose **kind with one
+   node**. Apply the settings and wait for Kubernetes to finish starting. This
+   setup was tested on macOS with Apple Silicon; the build also selects native
+   images on Intel machines.
+4. Clone this fork and run from its root:
+
+```bash
+git clone https://github.com/belyaev-andrey/train-ticket.git
+cd train-ticket
+kubectl --context docker-desktop get nodes
+# Wait until the node is Ready before continuing.
+make desktop-check
+make desktop-up
+make desktop-open
+```
+
+Open **http://localhost:8080** and keep `make desktop-open` running in the terminal.
+The first build needs internet access to download base images and dependencies,
+and can take a while, especially when compiling the avatar service. All 46
+application images are built from this checkout; infrastructure uses published
+images. `desktop-up` waits for the deployments to become ready.
+
+#### Start again later
+
+Start Docker Desktop and ensure Kubernetes is running. If you stopped the
+single-node kind cluster with the command below, start its existing container:
+
+```bash
+docker --context desktop-linux start desktop-control-plane
+kubectl --context docker-desktop get nodes
+# Wait until the node is Ready.
+make desktop-deploy
+make desktop-open
+```
+
+If Kubernetes is already running, skip `docker start`. `desktop-deploy` reuses
+your local images and saved database. After changing application source or
+pulling updates, use `make desktop-up` instead to rebuild and deploy.
+
+#### Stop
+
+Press Ctrl+C in the terminal running `desktop-open`, then:
+
+```bash
+make desktop-stop
+kubectl --context docker-desktop -n train-ticket-local wait --for=delete pod --all --timeout=120s
+# Optional: also stop the single-node Docker Desktop kind cluster.
+docker --context desktop-linux stop --timeout 60 desktop-control-plane
+```
+
+Stopping preserves the MySQL volume and local images. **Resetting/deleting the
+Kubernetes cluster or deleting its volumes removes the saved database.** The
+container start/stop commands above apply to the single-node kind setup only.
+See the [local deployment guide](deployment/docker-desktop/README.md) for all
+commands, other provisioning modes, and troubleshooting.
 
 ### Using Kubernetes
 Here is the steps to deploy the Train Ticket onto any existing Kubernetes cluster.
@@ -28,7 +97,7 @@ Here is the steps to deploy the Train Ticket onto any existing Kubernetes cluste
 
 #### 1. Clone the Repository
 ```bash
-git clone --depth=1 https://github.com/FudanSELab/train-ticket.git 
+git clone --depth=1 https://github.com/belyaev-andrey/train-ticket.git
 cd train-ticket/
 ```
 
@@ -87,9 +156,10 @@ make reset-deploy
 
 
 ## Build From Source
-In the above, We use pre-built images to quickly deploy the application.
+The Docker Desktop quick start above builds all application images from source.
+The Helm deployment uses pre-built images.
 
-If you want to build the application from source, you can refer to [the Installation Guide](https://github.com/FudanSELab/train-ticket/wiki/Installation-Guide).
+For the upstream build workflow, refer to the [Installation Guide](https://github.com/FudanSELab/train-ticket/wiki/Installation-Guide).
 
 ## Test scripts
 Use scripts to test train-ticket: [https://github.com/FudanSELab/train-ticket-auto-query](https://github.com/FudanSELab/train-ticket-auto-query)

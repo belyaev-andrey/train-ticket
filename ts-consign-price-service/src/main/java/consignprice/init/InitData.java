@@ -23,6 +23,10 @@ public class InitData implements CommandLineRunner {
     @Override
     public void run(String... strings) throws Exception {
         InitData.LOGGER.info("[InitData.run][Consign price service][Init data operation]");
+        if (service.getPriceConfig(null).getData() != null) {
+            InitData.LOGGER.info("[InitData.run][Price configuration already exists]");
+            return;
+        }
         ConsignPrice config = new ConsignPrice();
         config.setId(UUID.randomUUID().toString());
         config.setIndex(0);

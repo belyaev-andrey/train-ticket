@@ -1,0 +1,9 @@
+FROM python:3.11-slim-bookworm
+ENV PYTHONUNBUFFERED=1 CMAKE_BUILD_PARALLEL_LEVEL=2
+RUN apt-get update && apt-get install -y --no-install-recommends build-essential cmake libglib2.0-0 && rm -rf /var/lib/apt/lists/*
+WORKDIR /app
+# The original pins predate ARM64 wheels and Python 3.11. Keep these changes local.
+RUN pip install --no-cache-dir Flask==2.2.5 Werkzeug==2.2.3 gunicorn==23.0.0 numpy==1.26.4 opencv-python-headless==4.10.0.84 dlib==19.24.6
+COPY app.py face_detect.py base64toimage.py ./
+RUN mkdir images received
+CMD ["gunicorn", "-w", "1", "-b", "0.0.0.0:17001", "app:app"]

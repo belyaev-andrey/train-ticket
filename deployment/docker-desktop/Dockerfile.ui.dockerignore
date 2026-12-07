@@ -1,0 +1,7 @@
+**
+!deployment/
+!deployment/docker-desktop/
+!deployment/docker-desktop/nginx.conf
+!ts-ui-dashboard/
+!ts-ui-dashboard/static/
+!ts-ui-dashboard/static/**

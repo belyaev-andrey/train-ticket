@@ -1,0 +1,10 @@
+FROM golang:1.24-bookworm AS build
+WORKDIR /src
+COPY src/main/main.go ./
+RUN go mod init train-ticket/news \
+    && go get golang.org/x/crypto@v0.33.0 golang.org/x/net@v0.35.0 \
+    && go get github.com/hoisie/web@v0.1.1-0.20160809141353-a498c022b2c0 \
+    && CGO_ENABLED=0 go build -o /news .
+FROM gcr.io/distroless/static-debian12:nonroot
+COPY --from=build /news /news
+ENTRYPOINT ["/news"]

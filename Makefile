@@ -4,6 +4,7 @@ Repo=codewisdom
 Tag=latest
 Namespace="default"
 DeployArgs=""
+DesktopTag=local
 
 
 # build image
@@ -51,3 +52,29 @@ clean:
 .PHONY: clean-image
 clean-image:
 	@hack/clean-image.sh $(Repo)
+
+# Native local images and an isolated Docker Desktop Kubernetes deployment.
+.PHONY: desktop-check desktop-render desktop-build desktop-deploy desktop-up desktop-status desktop-open desktop-stop
+desktop-check:
+	@python3 hack/desktop-k8s.py check
+
+desktop-render:
+	@python3 hack/desktop-k8s.py render --tag "$(DesktopTag)"
+
+desktop-build:
+	@python3 hack/desktop-k8s.py build --tag "$(DesktopTag)"
+
+desktop-deploy:
+	@python3 hack/desktop-k8s.py deploy --tag "$(DesktopTag)"
+
+desktop-up:
+	@python3 hack/desktop-k8s.py up --tag "$(DesktopTag)"
+
+desktop-status:
+	@python3 hack/desktop-k8s.py status
+
+desktop-open:
+	@python3 hack/desktop-k8s.py open
+
+desktop-stop:
+	@python3 hack/desktop-k8s.py stop
