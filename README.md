@@ -34,7 +34,9 @@ published images on an existing Kubernetes cluster.
 3. In **Settings → Kubernetes**, enable Kubernetes and choose **kind with one
    node**. Apply the settings and wait for Kubernetes to finish starting. This
    setup was tested on macOS with Apple Silicon; the build also selects native
-   images on Intel machines.
+   images on Intel machines. Linux with Docker Desktop is expected to work but
+   has not been tested; Windows/WSL needs additional host configuration and has
+   not been validated. See the [platform notes](deployment/docker-desktop/README.md#platforms).
 4. Clone this fork and run from its root:
 
 ```bash

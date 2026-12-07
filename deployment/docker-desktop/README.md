@@ -30,6 +30,34 @@ this setup. With kubeadm, start Kubernetes through Docker Desktop and omit
 `desktop-cluster-start`. The cluster start/stop commands below are specific to
 single-node kind.
 
+## Platforms
+
+| Host environment | Status |
+| --- | --- |
+| macOS, Apple Silicon, Docker Desktop | Verified from fresh clones, including an empty database and cluster restart. |
+| Linux with Docker Desktop | Expected to work with the same single-node kind setup; not tested on a Linux host. |
+| Linux with Docker Engine alone | The current helper does not support this setup; it explicitly targets Docker Desktop and its contexts. |
+| Windows with Docker Desktop | Not validated. The current quick start is not a complete Windows setup guide; use the WSL 2 considerations below. |
+
+On Linux, use [Docker Desktop for Linux](https://docs.docker.com/desktop/setup/install/linux/),
+enable its Kubernetes cluster, and install Git, Make, Python 3.8+, and `kubectl`.
+The helper requires the `desktop-linux` Docker context and `docker-desktop`
+Kubernetes context. A separate system Docker Engine uses different image storage
+and does not substitute for Desktop in this workflow.
+
+For Windows, the intended route is Docker Desktop with the **WSL 2 engine**, Linux
+containers, and [WSL integration](https://docs.docker.com/desktop/features/wsl/)
+enabled for the Linux distribution. Run the workflow from that distribution,
+with Git, Make, Python 3.8+, and `kubectl` installed there. Check `docker context ls`
+and `kubectl config get-contexts` in that same shell: the helper's hardcoded
+`desktop-linux` and `docker-desktop` contexts must exist and point to Desktop;
+WSL's default Docker context alone does not satisfy this requirement. Access to
+the Desktop Kubernetes kubeconfig must also be configured inside WSL. For the
+WSL 2 engine, configure the 16–24 GiB memory allocation through
+[`.wslconfig`](https://learn.microsoft.com/en-us/windows/wsl/wsl-config#global-configuration-options-with-wslconfig),
+rather than assuming the Mac Resources settings apply. These Windows steps have
+not been exercised here, so Windows startup is not yet verified.
+
 ## Build and start
 
 For the first run, clone this fork and run from its root:
